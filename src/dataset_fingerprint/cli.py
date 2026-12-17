@@ -153,7 +153,7 @@ def cmd_leaks(a) -> int:
         for r in rows:
             print(json.dumps(r))
     else:
-        w = csv.writer(sys.stdout)
+        w = csv.writer(sys.stdout, lineterminator="\n")  # stdout already translates newlines (Windows)
         w.writerow(["uri", "source_path", "split", "label", "leak", "leak_match"])
         for r in rows:
             label = r["label"] if r["label"] is not None else ""

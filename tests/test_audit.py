@@ -1,5 +1,6 @@
 import json
 import random
+from pathlib import Path
 
 import pytest
 
@@ -124,7 +125,7 @@ def test_audit_separates_leaks_and_measures_inflation(leaky):
 def test_audit_without_train_losses_is_relative_and_says_so(leaky):
     src, v = leaky
     losses, _ = _losses(v, src)
-    evals = {k: x for k, x in losses.items() if "/test/" in k}
+    evals = {k: x for k, x in losses.items() if "test" in Path(k).parts}
     rep = v.audit(evals, quantile=0.2)
     assert "val/test" in rep.threshold_basis and any("relative" in n for n in rep.notes)
     with pytest.raises(FingerprintError, match="no val/test losses matched"):
@@ -182,7 +183,7 @@ def test_cli_leaks_files_and_audit_gate(leaky, tmp_path, capsys):
     assert main(["audit", *L, "--losses", str(f), "--correct-col", "correct", "--max-inflation", "0.1%"]) == 1
     capsys.readouterr()
     t = tmp_path / "train.jsonl"
-    t.write_text("".join(json.dumps({"path": k, "loss": x}) + "\n" for k, x in losses.items() if "/train/" in k))
+    t.write_text("".join(json.dumps({"path": k, "loss": x}) + "\n" for k, x in losses.items() if "train" in Path(k).parts))
     assert main(["audit", *L, "--losses", str(f), "--train-losses", str(t), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["matched"]["train"] == 62  # same train files counted from both inputs
 

@@ -108,7 +108,8 @@ suspected   : 1.00% incl. near-duplicates
 ```
 
 **Leak rate** = val/test files that are byte copies of a train file, augmentations of the same file, or overlap train
-in time ÷ all val/test files. Each leaked file is listed in the manifest (`quality.leakage`), by split and by reason.
+in time ÷ all val/test files. Counts by split and by reason are in the manifest (`quality.leakage`); every flagged
+file carries its reasons and the train files it matches in the index (`ds.leaks()`, `fingerprint leaks`).
 **Effective size** is the test set left once they are removed. **Suspected rate** adds perceptual near-duplicates,
 which are likely but not proven. Text and tables also get a record-level rate (rows/sentences also in train).
 
@@ -116,6 +117,59 @@ Fail CI above a threshold:
 
 ```bash
 fingerprint commit ./data --near-dups --max-leak-rate 0.5%
+```
+
+### Per-sample flags for training-side tools
+
+Each flagged val/test file carries `leak` (why) and `leak_match` (which train files), so a trainer, a per-sample
+loss logger or a data-curation UI can tag, drop or re-weight exactly those samples:
+
+```python
+ds.leaks("test")                               # [{'uri', 'leak': ['exact_copy'], 'leak_match': ['train/cat/3.png'], ...}]
+ds.samples("val")                              # flagged samples carry 'leak' / 'leak_match' next to label and meta
+ds.to_torch("test", exclude_leaks=True)        # evaluate on what's left: confirmed leaks removed
+ds.files("test", exclude_leaks="suspected")    # also drop near-duplicates and recordings shared with train
+```
+
+```bash
+fingerprint leaks prod --split val > val_leaks.csv          # uri, source_path, split, label, leak, leak_match
+fingerprint files prod --split test --exclude-leaks         # leak-free test list
+```
+
+### After training: do the leaks show up in the loss?
+
+A val/test sample that leaked from train tends to be *too easy*: its loss sits down with the training losses.
+`audit` joins a model's per-sample losses with the leak flags. It accepts losses from any trainer as a
+dict or a `.csv` / `.jsonl` file keyed by path, URI or file name; train rows become the reference for "too easy".
+
+```python
+rep = ds.audit("per_sample_loss.csv", correct_col="correct")   # or ds.audit({path: loss}, correct={path: 1/0})
+print(rep.render())
+```
+
+Example output (illustrative numbers):
+
+```
+leak audit of drives-v1.2.0
+  matched     : test=10,000   train=50,000
+  too easy    : loss <= 0.031  (median loss of 50,000 train files)
+  confirmed   :    100 files  mean loss 0.012  median 0.004  too easy 91%
+  clean       :  9,900 files  mean loss 0.84   median 0.41   too easy 6%
+  separation  : confirmed files have lower loss than clean ones 96% of the time (AUROC; 50% = no signal)
+  score       : all 0.9120  without confirmed leaks 0.9111  without suspected 0.9109  (inflation +0.0011)
+  suspects    : 50 too-easy files with no known leak - review these first
+      0.0002  test/seq_0193/000412.png  ~ train/seq_0192/000977.png (dHash 6)
+  conflicts   : 3 leaked copies have a different label than their train match
+```
+
+- **separation**: whether this model actually exploits the known leaks.
+- **score / inflation**: the metric on all val/test files vs. the leak-free ones, which is the number to report.
+- **suspects**: too-easy files nothing explains yet, each with its closest train image (needs `--near-dups` at commit).
+  This is where leaks that hashes can't prove (the next frame, the same scene) show up.
+- **conflicts**: a copy of a train file with a different label is usually label noise, not a leak.
+
+```bash
+fingerprint audit prod --losses per_sample_loss.csv --correct-col correct --max-inflation 0.5%   # exit 1 → CI gate
 ```
 
 ## Data added, derived and augmented
@@ -174,6 +228,8 @@ fingerprint tag prod 1.2.0 -m "shipped with model-v4"
 fingerprint verify prod --sample 0.05        # exit 1 on failure → CI gate   (--quick: size only)
 fingerprint checkout prod ./data --split val --mode hardlink
 fingerprint files prod --split train > train.txt
+fingerprint leaks prod --format jsonl         # per-file leak flags + train matches
+fingerprint audit prod --losses losses.csv    # post-training: do leaked files look too easy?
 fingerprint lock prod                         # JSON to store with the model
 ```
 

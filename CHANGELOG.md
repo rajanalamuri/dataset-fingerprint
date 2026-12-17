@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Per-sample leak flags and post-training audit**
+- Every flagged val/test file now stores `leak` (exact_copy, augmented_copy, temporal_overlap, near_duplicate, same_recording) and `leak_match` (the train files it matches) in the index. Fingerprints and split checksums are unchanged.
+- `ds.leaks()`, `fingerprint leaks` (csv/jsonl): export flags to trainers, per-sample loss loggers and curation UIs.
+- `exclude_leaks="confirmed" | "suspected"` on `records`, `files`, `samples`, `to_torch` and `fingerprint files`: a leak-free evaluation set.
+- `ds.audit(losses)`, `fingerprint audit`: join per-sample losses with the flags. Reports loss by group, AUROC of "lower loss = leaked", score inflation (all vs leak-free), unexplained too-easy samples with their closest train image, and leaked copies whose label differs from their train match. `--max-inflation` gates CI.
+- Versions committed by 0.1.0 have no per-file flags; re-commit with `--allow-empty` (`allow_empty=True`) to use the above. Plain access is unaffected.
+
 ## 0.1.0
 
 _2026-11-23 · first public release · Apache License 2.0._

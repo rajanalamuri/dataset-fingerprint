@@ -210,17 +210,25 @@ def _leakage_checks(rows: List[Dict[str, Any]], parents: List["DatasetVersion"])
 
     cross, eval_aug = [], []
     aug_leaked: set = set()  # evaluation files that share content with train through augmentation
+    aug_match: Dict[str, List[str]] = defaultdict(list)  # ... and the train files they share it with
+
+    def originals(r):
+        return real_at.get((_dir(r["key_rest"]), r["aug_of"])) or (
+            [x for x in real if _stem(x["key_rest"]) == r["aug_of"]] if len(stem_dirs.get(r["aug_of"], ())) == 1 else []
+        )
+
     for r in aug:
         o = original_splits(r)
         if o and r["split"] not in o:
             cross.append(f"{r['source_path']} ({r['split']}) is an augmentation of a {'/'.join(sorted(o))} file")
             if r["split"] not in ("train", "shared") and "train" in o:
                 aug_leaked.add(r["source_path"])
+                aug_match[r["source_path"]] += [x["source_path"] for x in originals(r) if x["split"] == "train"]
             elif r["split"] == "train":
-                origs = real_at.get((_dir(r["key_rest"]), r["aug_of"])) or (
-                    [x for x in real if _stem(x["key_rest"]) == r["aug_of"]] if len(stem_dirs.get(r["aug_of"], ())) == 1 else []
-                )
-                aug_leaked.update(x["source_path"] for x in origs if x["split"] not in ("train", "shared"))
+                for x in originals(r):
+                    if x["split"] not in ("train", "shared"):
+                        aug_leaked.add(x["source_path"])
+                        aug_match[x["source_path"]].append(r["source_path"])
         if r["split"] in ("val", "test"):
             eval_aug.append(r["source_path"])
     if cross:
@@ -288,12 +296,61 @@ def _leakage_checks(rows: List[Dict[str, Any]], parents: List["DatasetVersion"])
         warnings.append(f"{quality['empty_files']} empty file(s)")
     if quality["unreadable_files"]:
         warnings.append(f"{quality['unreadable_files']} file(s) could not be read by the probe (corrupt?)")
-    return {"warnings": warnings, "quality": quality, "augmentation_leaks": bool(cross or parent_leaks), "aug_leaked": aug_leaked}
+    return {
+        "warnings": warnings,
+        "quality": quality,
+        "augmentation_leaks": bool(cross or parent_leaks),
+        "aug_leaked": aug_leaked,
+        "aug_match": aug_match,
+    }
 
 
 CONFIRMED = ("exact_copy", "augmented_copy", "temporal_overlap")  # provable from bytes, names or time
 SUSPECTED = ("near_duplicate",)  # a perceptual-hash match: likely, not proven
+HINTS = ("same_recording",)  # same recording/sequence/source name in train: a lead, never counted in the rate
 NEAR_DUP_UNINFORMATIVE = 0.10  # flagging more than this share of a split means the hash can't tell samples apart
+MAX_MATCHES = 3
+
+
+def _flag_leaks(
+    rows: List[Dict[str, Any]], by_type: Dict[str, set], matches: Dict[str, Dict[str, List[str]]], rec_keys: Sequence[str], train_rec: set
+) -> None:
+    """Store, on each val/test row, why it is suspect ("leak": [types]) and which train files it
+    matches ("leak_match"), so training-side tools can tag, drop or re-weight exactly those samples."""
+    train_by_sha: Dict[str, List[str]] = defaultdict(list)
+    for r in rows:
+        if r["split"] == "train":
+            train_by_sha[r["sha256"]].append(r["source_path"])
+    for r, k in zip(rows, rec_keys):
+        if r["split"] in ("train", "shared"):
+            continue
+        sp = r["source_path"]
+        types = [t for t in CONFIRMED + SUSPECTED if sp in by_type.get(t, ())]
+        if k and k in train_rec:
+            types.append("same_recording")
+        if not types:
+            continue
+        match: List[str] = list(train_by_sha.get(r["sha256"], [])) if "exact_copy" in types else []
+        for t in ("augmented_copy", "near_duplicate"):
+            match += [m for m in sorted(matches.get(t, {}).get(sp, [])) if m not in match]
+        r["leak"] = types
+        if match:
+            r["leak_match"] = match[:MAX_MATCHES]
+        elif "same_recording" in types:
+            r["leak_match"] = [k[4:]]  # the shared recording/sequence name
+
+
+def no_leak_flags(version: str, to: str) -> str:
+    return f"{version} was committed without per-file leak flags - re-commit it (allow_empty=True / --allow-empty) to {to}"
+
+
+def leak_types(level: Union[bool, str]) -> set:
+    """exclude_leaks / include level -> the flag types it covers. True == "confirmed"."""
+    if level is True or level == "confirmed":
+        return set(CONFIRMED)
+    if level == "suspected":
+        return set(CONFIRMED + SUSPECTED + HINTS)
+    raise FingerprintError(f"leak level must be 'confirmed' or 'suspected', got {level!r}")
 
 
 def _leak_metrics(rows: List[Dict[str, Any]], by_type: Dict[str, set], record_stats: Dict[str, tuple]) -> Dict[str, Any]:
@@ -415,21 +472,66 @@ class DatasetVersion:
         return f"<DatasetVersion {self.version} files={m['total_files']} splits={self.splits} {self.fingerprint[:19]}>"
 
     # -- data access ------------------------------------------------------------
-    def records(self, split: Optional[str] = None) -> List[Dict[str, Any]]:
+    @property
+    def has_leak_flags(self) -> bool:
+        """True if this version stores per-file leak flags (versions committed by releases after 0.1.0)."""
+        return bool(((self.manifest.get("quality") or {}).get("leakage") or {}).get("flags_in_index"))
+
+    def records(self, split: Optional[str] = None, exclude_leaks: Union[bool, str] = False) -> List[Dict[str, Any]]:
+        """Index rows of a split (or all). exclude_leaks=True (or "confirmed") drops val/test files that
+        provably share content or time with train; "suspected" also drops near-duplicates and files from
+        a recording that also appears in train - the evaluation set you can trust."""
         if self._index is None:
             self._index = _read_index(self.ledger.loc, f"{self.folder}/{INDEX}")
-        return [r for r in self._index if split is None or r["split"] == split]
+        rows = [r for r in self._index if split is None or r["split"] == split]
+        if exclude_leaks:
+            drop = leak_types(exclude_leaks)
+            if not self.has_leak_flags:
+                raise FingerprintError(no_leak_flags(self.version, "use exclude_leaks"))
+            rows = [r for r in rows if not drop.intersection(r.get("leak") or ())]
+        return rows
 
-    def files(self, split: Optional[str] = None) -> List[str]:
+    def files(self, split: Optional[str] = None, exclude_leaks: Union[bool, str] = False) -> List[str]:
         """Absolute URIs/paths of the files in a split (or all)."""
         loc = self.data_location
-        return [loc.uri(r["path"]) for r in self.records(split)]
+        return [loc.uri(r["path"]) for r in self.records(split, exclude_leaks)]
 
-    def samples(self, split: Optional[str] = None) -> Iterator[Dict[str, Any]]:
-        """Yield {'uri', 'label', 'modality', 'split', ...meta} - feed into any DataLoader."""
+    def samples(self, split: Optional[str] = None, exclude_leaks: Union[bool, str] = False) -> Iterator[Dict[str, Any]]:
+        """Yield {'uri', 'label', 'modality', 'split', ...meta} - feed into any DataLoader. Flagged
+        val/test files also carry 'leak' (why) and 'leak_match' (which train files), so a training-side
+        tool can tag them next to their per-sample loss."""
         loc = self.data_location
-        for r in self.records(split):
-            yield {"uri": loc.uri(r["path"]), "label": r.get("label"), "modality": r["modality"], "split": r["split"], **(r.get("meta") or {})}
+        for r in self.records(split, exclude_leaks):
+            s = {"uri": loc.uri(r["path"]), "label": r.get("label"), "modality": r["modality"], "split": r["split"], **(r.get("meta") or {})}
+            if r.get("leak"):
+                s["leak"] = r["leak"]
+                s["leak_match"] = r.get("leak_match", [])
+            yield s
+
+    def leaks(self, split: Optional[str] = None, level: str = "suspected") -> List[Dict[str, Any]]:
+        """Flagged val/test files: [{'uri', 'source_path', 'split', 'label', 'leak', 'leak_match'}].
+        level="confirmed" keeps only provable leaks (byte copy, augmentation, time overlap)."""
+        if not self.has_leak_flags:
+            raise FingerprintError(no_leak_flags(self.version, "list them"))
+        keep, loc = leak_types(level), self.data_location
+        return [
+            {
+                "uri": loc.uri(r["path"]),
+                "source_path": r["source_path"],
+                "split": r["split"],
+                "label": r.get("label"),
+                "leak": [t for t in r["leak"] if t in keep],
+                "leak_match": r.get("leak_match", []),
+            }
+            for r in self.records(split)
+            if keep.intersection(r.get("leak") or ())
+        ]
+
+    def audit(self, losses: Any, **kw: Any) -> Any:
+        """Post-training leak audit from per-sample losses. See dataset_fingerprint.audit.audit_losses."""
+        from .audit import audit_losses
+
+        return audit_losses(self, losses, **kw)
 
     def open(self, record_or_path: Union[Dict[str, Any], str], mode: str = "rb"):
         path = record_or_path["path"] if isinstance(record_or_path, dict) else record_or_path
@@ -572,11 +674,17 @@ class DatasetVersion:
             by_split[r["split"]].append((r["path"], r["sha256"]))
         return [s for s, items in by_split.items() if self.manifest["checksums"].get(f"{s}_split") != digest(items)]
 
-    def to_torch(self, split: str, loader: Optional[Callable[[Any, Dict[str, Any]], Any]] = None, transform: Optional[Callable[[Any], Any]] = None):
+    def to_torch(
+        self,
+        split: str,
+        loader: Optional[Callable[[Any, Dict[str, Any]], Any]] = None,
+        transform: Optional[Callable[[Any], Any]] = None,
+        exclude_leaks: Union[bool, str] = False,
+    ):
         """A torch Dataset over a split. loader(file_obj, record) -> sample (default: raw bytes)."""
         import torch.utils.data as tud  # lazy, optional dependency
 
-        records, ds = self.records(split), self
+        records, ds = self.records(split, exclude_leaks), self
 
         class _FingerprintDataset(tud.Dataset):
             fingerprint = ds.fingerprint
@@ -1141,6 +1249,7 @@ class Ledger:
                 checks["warnings"].append(f"{msg} also appear in train (exact, normalised) - test contamination")
                 _log(f"dataset-fingerprint: WARNING {checks['warnings'][-1]}", quiet)
         nd_leaked: set = set()
+        nd_match: Dict[str, List[str]] = defaultdict(list)
         if nd_threshold is not None:
             ph_rows = [r for r in rows if (r.get("meta") or {}).get("dhash")]
             pairs, hot = perceptual.cross_split_pairs([(r["split"], int(r["meta"]["dhash"], 16)) for r in ph_rows], nd_threshold)
@@ -1152,6 +1261,7 @@ class Ledger:
                 for x, y in ((a, b), (b, a)):
                     if y["split"] == "train" and x["split"] not in ("train", "shared"):
                         nd_leaked.add(x["source_path"])
+                        nd_match[x["source_path"]].append(y["source_path"])
             nd.update(threshold=nd_threshold, hashed=len(ph_rows), skipped_flat=hot)
             checks["quality"]["near_duplicates"] = nd
             if nd["with_train_match"]:
@@ -1192,6 +1302,8 @@ class Ledger:
                 f"e.g. {same_rec[0][4:]} - same subject, session or source clip?"
             )
             _log(f"dataset-fingerprint: WARNING {checks['warnings'][-1]}", quiet)
+        _flag_leaks(rows, by_type, {"augmented_copy": checks["aug_match"], "near_duplicate": nd_match}, rec_keys, train_rec)
+        leakage["flags_in_index"] = True
         checks["quality"]["leakage"] = leakage
         if leakage.get("near_duplicates_uninformative"):
             checks["warnings"].append(

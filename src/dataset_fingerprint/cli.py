@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import os
 import json
 import sys
@@ -141,8 +142,45 @@ def cmd_diff(a) -> int:
 
 def cmd_files(a) -> int:
     v = _ledger(a).get(a.version)
-    for f in v.files(a.split):
+    for f in v.files(a.split, exclude_leaks=a.exclude_leaks or False):
         print(f)
+    return 0
+
+
+def cmd_leaks(a) -> int:
+    rows = _ledger(a).get(a.version).leaks(a.split, level=a.level)
+    if a.format == "jsonl" or a.json:
+        for r in rows:
+            print(json.dumps(r))
+    else:
+        w = csv.writer(sys.stdout)
+        w.writerow(["uri", "source_path", "split", "label", "leak", "leak_match"])
+        for r in rows:
+            label = r["label"] if r["label"] is not None else ""
+            w.writerow([r["uri"], r["source_path"], r["split"], label, ";".join(r["leak"]), ";".join(r["leak_match"])])
+    return 0
+
+
+def cmd_audit(a) -> int:
+    from .audit import audit_losses, read_scores
+
+    v = _ledger(a).get(a.version)
+    train = read_scores(a.train_losses, a.key_col, a.loss_col)[0] if a.train_losses else None
+    rep = audit_losses(
+        v,
+        a.losses,
+        train_losses=train,
+        threshold=a.threshold,
+        quantile=a.quantile,
+        limit=a.limit,
+        key_col=a.key_col,
+        loss_col=a.loss_col,
+        correct_col=a.correct_col,
+    )
+    print(json.dumps(rep.to_dict(), indent=2) if a.json else rep.render())
+    if a.max_inflation is not None and rep.score and rep.score["inflation"] > _rate(a.max_inflation):
+        print(f"dataset-fingerprint: score inflation {rep.score['inflation']:+.4f} exceeds {a.max_inflation}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -269,7 +307,32 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("files", parents=[common], help="print file URIs of a version/split")
     s.add_argument("version", nargs="?", default="latest")
     s.add_argument("--split")
+    s.add_argument(
+        "--exclude-leaks",
+        nargs="?",
+        const="confirmed",
+        choices=["confirmed", "suspected"],
+        help="drop flagged val/test files: confirmed (default) or suspected (also near-duplicates, shared recordings)",
+    )
     s.set_defaults(func=cmd_files)
+    s = sub.add_parser("leaks", parents=[common], help="per-file leak flags of val/test files (csv or jsonl)")
+    s.add_argument("version", nargs="?", default="latest")
+    s.add_argument("--split")
+    s.add_argument("--level", default="suspected", choices=["confirmed", "suspected"])
+    s.add_argument("--format", default="csv", choices=["csv", "jsonl"])
+    s.set_defaults(func=cmd_leaks)
+    s = sub.add_parser("audit", parents=[common], help="post-training leak audit from per-sample losses")
+    s.add_argument("version", nargs="?", default="latest")
+    s.add_argument("--losses", required=True, help="per-sample losses: .csv / .tsv / .jsonl / .json (train rows become the reference)")
+    s.add_argument("--train-losses", help="train-file losses, if logged in a separate file")
+    s.add_argument("--key-col", help="column with the file path/URI/name (default: path, uri, file, ...)")
+    s.add_argument("--loss-col", default="loss")
+    s.add_argument("--correct-col", help="per-sample metric column (1/0 accuracy, IoU, ...) to measure score inflation")
+    s.add_argument("--threshold", type=float, help="'too easy' loss threshold (default: median train loss)")
+    s.add_argument("--quantile", type=float, default=0.05, help="without train losses: lowest share of val/test losses called too easy")
+    s.add_argument("--limit", type=int, default=50, help="max suspects to list")
+    s.add_argument("--max-inflation", help="exit 1 if the score drops by more than this without leaks, e.g. 0.01 or 1%%")
+    s.set_defaults(func=cmd_audit)
     s = sub.add_parser("tag", parents=[common], help="name a version (prod, golden, ...); -d to remove")
     s.add_argument("tag")
     s.add_argument("version_or_tag", nargs="?")

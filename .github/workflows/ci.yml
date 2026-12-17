@@ -29,10 +29,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]   # 24.04: newest Ubuntu image still ships Python 3.9
+        os: [ubuntu-24.04]                 # 24.04: newest Ubuntu image still ships Python 3.9
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
         experimental: [false]
         include:
+          # macOS: oldest + newest Python cover filesystem differences; hosted macOS runners are scarce
+          - {os: macos-latest, python: "3.9", experimental: false}
+          - {os: macos-latest, python: "3.13", experimental: false}
           - {os: windows-latest, python: "3.12", experimental: true}   # not yet verified on Windows
     steps:
       - uses: actions/checkout@v7

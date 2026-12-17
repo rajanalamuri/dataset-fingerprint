@@ -29,12 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]                 # 24.04: newest Ubuntu image still ships Python 3.9
+        os: [ubuntu-24.04]                 # 24.04: newest Ubuntu image still ships Python 3.9; macOS: `make matrix` locally
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
         experimental: [false]
         include:
-          # macOS: newest Python only (filesystem differences); hosted macOS runners are scarce
-          - {os: macos-latest, python: "3.13", experimental: false}
           - {os: windows-latest, python: "3.12", experimental: true}   # not yet verified on Windows
     steps:
       - uses: actions/checkout@v7
@@ -64,7 +62,7 @@ jobs:
           docker run -d --name azurite -p 10000:10000 mcr.microsoft.com/azure-storage/azurite \
             azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck --loose
           docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server -scheme http -port 4443 -public-host 127.0.0.1:4443
-          for p in 10000 4443; do for i in $(seq 1 30); do nc -z 127.0.0.1 $p && break; sleep 1; done; done
+          for p in 10000 4443; do for _ in $(seq 1 30); do nc -z 127.0.0.1 $p && break; sleep 1; done; done
       - run: pip install -e ".[integration]"
       - name: Integration tests (all three backends must run - no silent skips in CI)
         shell: bash

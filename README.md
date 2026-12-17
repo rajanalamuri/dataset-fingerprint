@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/ci.yml"><img src="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
-  <a href="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/security.yml"><img src="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/security.yml/badge.svg" alt="security"></a>
+  <a href="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/ci.yml"><img src="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="ci"></a>
+  <a href="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/security.yml"><img src="https://github.com/rajanalamuri/dataset-fingerprint/actions/workflows/security.yml/badge.svg?branch=main&event=push" alt="security"></a>
   <a href="https://pypi.org/project/dataset-fingerprint/"><img src="https://img.shields.io/pypi/v/dataset-fingerprint?color=101418" alt="PyPI"></a>
   <a href="https://doi.org/10.5281/zenodo.24447086"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24447086.svg" alt="DOI"></a>
   <img src="https://img.shields.io/badge/python-3.9%E2%80%933.13-101418" alt="python 3.9-3.13">
@@ -305,7 +305,7 @@ Details: [benchmarks/RESULTS.md](benchmarks/RESULTS.md#does-the-leakage-matter-f
 
 ## Quality
 
-Unit, integration (S3, Azure, GCS emulators) and security test suites run in CI on Linux and macOS for Python 3.9–3.13, alongside bandit, CodeQL, pip-audit, gitleaks and OpenSSF Scorecard. Releases are built once, carry provenance attestations, and go out through PyPI Trusted Publishing. See [SECURITY.md](SECURITY.md) for the threat model.
+Unit, integration (S3, Azure, GCS emulators) and security test suites run in CI on Linux for Python 3.9–3.13 (plus Windows); macOS runs locally before each release ([results](docs/local-tests.md)), alongside bandit, CodeQL, pip-audit, gitleaks and OpenSSF Scorecard. Releases are built once, carry provenance attestations, and go out through PyPI Trusted Publishing. See [SECURITY.md](SECURITY.md) for the threat model.
 
 ## Citing
 

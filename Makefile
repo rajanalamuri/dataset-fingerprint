@@ -1,4 +1,4 @@
-.PHONY: lint test integration security build emulators emulators-down benchmark all
+.PHONY: lint test matrix integration security build emulators emulators-down benchmark all
 PY ?= python
 
 lint:
@@ -8,6 +8,9 @@ lint:
 
 test:
 	$(PY) -m pytest -m "not integration" --cov
+
+matrix:  # unit tests on Python 3.9-3.13 on this machine (macOS isn't in CI) -> docs/local-tests.md
+	bash scripts/local_matrix.sh
 
 emulators:
 	docker compose -f docker-compose.emulators.yml up -d

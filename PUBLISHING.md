@@ -28,7 +28,7 @@ Nothing has been published yet. The name `dataset-fingerprint` was free on PyPI 
 
 | Workflow | When | Gates |
 |---|---|---|
-| `ci.yml` | every push / PR | ruff, format, mypy · unit tests on Linux + macOS × Python 3.9–3.13 (Windows experimental) · coverage ≥ 80 % · integration on S3/Azure/GCS emulators (fails if any backend is skipped) · build, `twine check --strict`, clean-venv install with zero deps, POC run |
+| `ci.yml` | every push / PR | ruff, format, mypy · unit tests on Linux × Python 3.9–3.13 (Windows experimental; macOS via `make matrix` locally → `docs/local-tests.md`) · coverage ≥ 80 % · integration on S3/Azure/GCS emulators (fails if any backend is skipped) · build, `twine check --strict`, clean-venv install with zero deps, POC run |
 | `security.yml` | every push / PR + weekly | bandit · security regression tests · pip-audit on all extras · gitleaks · CodeQL · dependency review |
 | `scorecard.yml` | push to main + weekly | OpenSSF Scorecard |
 | `release.yml` | tag `v*` / manual | reuses ci + security → build → provenance → TestPyPI → (approval) → PyPI → GitHub Release |

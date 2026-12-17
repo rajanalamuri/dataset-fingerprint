@@ -7,7 +7,7 @@ ds = fp.load("s3://ml/ledgers/cars", "latest")
 ds.files("train"); ds.verify(); ds.record_model("model-v1.0.0", {"acc": 0.94})
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from .diff import Diff  # noqa: E402
 from .ledger import (  # noqa: E402

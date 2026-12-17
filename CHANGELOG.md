@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+_2026-12-17 · Apache License 2.0._
 **Per-sample leak flags and post-training audit**
 - Every flagged val/test file now stores `leak` (exact_copy, augmented_copy, temporal_overlap, near_duplicate, same_recording) and `leak_match` (the train files it matches) in the index. Fingerprints and split checksums are unchanged.
 - `ds.leaks()`, `fingerprint leaks` (csv/jsonl): export flags to trainers, per-sample loss loggers and curation UIs.

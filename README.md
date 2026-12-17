@@ -318,7 +318,7 @@ and every release is archived on Zenodo. Cite [10.5281/zenodo.24447086](https://
   title   = {dataset-fingerprint: a lockfile for training data},
   url     = {https://github.com/rajanalamuri/dataset-fingerprint},
   doi     = {10.5281/zenodo.24447086},
-  version = {0.1.0},
+  version = {0.2.0},
   year    = {2026}
 }
 ```
